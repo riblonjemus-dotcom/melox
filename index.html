@@ -2682,6 +2682,77 @@ renderSearchChips();
 loadChart();
 
 })();
+let authMode = 'login';
+
+function openAuthModal(mode = 'login') {
+  authMode = mode;
+  authTitle.textContent = mode === 'signup' ? 'Create your MELOX account' : 'Log in to MELOX';
+  signupFields.style.display = mode === 'signup' ? 'flex' : 'none';
+  authSubmit.textContent = mode === 'signup' ? 'Sign up' : 'Log in';
+  authSwitch.textContent = mode === 'signup' ? 'Already have an account? Log in' : 'No account? Sign up';
+  document.getElementById('authModal').classList.add('is-open');
+}
+
+authSwitch.onclick = (e) => { e.preventDefault(); openAuthModal(authMode === 'login' ? 'signup' : 'login'); };
+
+authForm.onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    if (authMode === 'signup') {
+      await signUp(authEmail.value, authPassword.value, authUsername.value);
+      await db.rpc('log_activity', { p_action: 'signup', p_details: { username: authUsername.value } });
+      toast('Check your email to confirm, then log in.', 'ok');
+      openAuthModal('login');
+    } else {
+      await signIn(authEmail.value, authPassword.value);
+      document.getElementById('authModal').classList.remove('is-open');
+      toast('Welcome back!', 'ok');
+      if (pendingTrack) { playTrack(pendingTrack); pendingTrack = null; }
+    }
+  } catch (err) {
+    toast(err.message, 'warn');
+  }
+};
+
+// Card click → gate full playback behind login
+let pendingTrack = null;
+async function onTrackCardClick(track) {
+  const session = await getSession();
+  if (!session) { pendingTrack = track; openAuthModal('login'); return; }
+  // Logged in → cache track + play
+  await db.from('tracks_cache').upsert({
+    deezer_id: track.id, title: track.title, artist_name: track.artist,
+    album_title: track.album, cover_url: track.cover, preview_url: track.preview,
+    duration: track.duration
+  }, { onConflict: 'deezer_id' });
+  await db.rpc('log_activity', { p_action: 'play_track', p_details: { track_id: track.id } });
+  playTrack(track);
+}
 </script>
+
+
+
+<div class="modal" id="authModal" aria-hidden="true">
+  <div class="modal__card glass">
+    <div class="modal__head">
+      <h3 id="authTitle">Log in to MELOX</h3>
+      <button data-close-modal>✕</button>
+    </div>
+    <form id="authForm" class="form-grid">
+      <div class="field" id="signupFields" style="display:none">
+        <label>Username</label><input id="authUsername" required minlength="3" maxlength="24" />
+      </div>
+      <div class="field"><label>Email</label><input id="authEmail" type="email" required /></div>
+      <div class="field"><label>Password</label><input id="authPassword" type="password" required minlength="6" /></div>
+      <div class="field form-grid__full">
+        <button class="btn btn--primary" type="submit" id="authSubmit">Log in</button>
+      </div>
+    </form>
+    <p style="text-align:center;margin-top:12px">
+      <a href="#" id="authSwitch">No account? Sign up</a>
+    </p>
+  </div>
+</div>
 </body>
+
 </html>
