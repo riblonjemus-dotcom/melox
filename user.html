@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>My Dashboard — MELOX</title>
+  <link rel="stylesheet" href="assets/css/theme.css" />
+</head>
+<body data-page="user">
+  <nav class="nav">
+    <div class="container nav__inner">
+      <a class="brand" href="home.html">MELOX</a>
+      <div id="authArea" class="nav__actions"></div>
+    </div>
+  </nav>
+
+  <main class="container section">
+    <header class="dash-header">
+      <h1>Welcome, <span id="userName" class="grad"></span></h1>
+      <p id="userMeta" class="muted"></p>
+    </header>
+
+    <nav class="dash-nav" id="userTabs">
+      <button data-tab="overview" class="is-active">Overview</button>
+      <button data-tab="favorites">Favorites</button>
+      <button data-tab="history">History</button>
+      <button data-tab="playlists">Playlists</button>
+      <button data-tab="creations">My Creations</button>
+      <button data-tab="settings">Settings</button>
+    </nav>
+
+    <section class="dash-panel is-active" id="tab-overview">
+      <div class="dash-stats">
+        <div class="dstat"><b id="statFav">0</b><span>Favorites</span></div>
+        <div class="dstat"><b id="statHist">0</b><span>Tracks played</span></div>
+        <div class="dstat"><b id="statPl">0</b><span>Playlists</span></div>
+        <div class="dstat"><b id="statCr">0</b><span>My creations</span></div>
+      </div>
+    </section>
+
+    <section class="dash-panel" id="tab-favorites"><div id="favList" class="music-grid"></div></section>
+    <section class="dash-panel" id="tab-history"><div id="histList" class="music-grid"></div></section>
+    <section class="dash-panel" id="tab-playlists"><div id="playlistList"></div></section>
+    <section class="dash-panel" id="tab-creations"><div id="creationList"></div></section>
+
+    <section class="dash-panel" id="tab-settings">
+      <form id="settingsForm" class="form-grid">
+        <div class="field"><label>Display name</label><input id="setDisplayName" /></div>
+        <div class="field"><label>Theme</label>
+          <select id="setTheme"><option value="dark">Dark</option><option value="light">Light</option></select>
+        </div>
+        <div class="field"><label>New password</label><input id="setPassword" type="password" minlength="6" /></div>
+        <div class="field"><button class="btn btn--primary" type="submit">Save</button></div>
+      </form>
+    </section>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="assets/js/supabase-config.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/activity.js"></script>
+  <script>
+    (async function () {
+      const ctx = await requireLogin();
+      if (!ctx) return;
+      const { session, profile } = ctx;
+
+      document.getElementById('userName').textContent = profile.display_name || profile.username;
+      document.getElementById('userMeta').textContent =
+        `@${profile.username} · ${profile.role} · joined ${new Date(profile.created_at).toLocaleDateString()}`;
+
+      // Tab switching
+      document.querySelectorAll('#userTabs button').forEach(btn => {
+        btn.onclick = () => {
+          document.querySelectorAll('#userTabs button').forEach(b => b.classList.remove('is-active'));
+          document.querySelectorAll('.dash-panel').forEach(p => p.classList.remove('is-active'));
+          btn.classList.add('is-active');
+          document.getElementById('tab-' + btn.dataset.tab).classList.add('is-active');
+        };
+      });
+
+      // Overview stats
+      const [{ count: favCount }, { count: histCount }, { count: plCount }, { count: crCount }] =
+        await Promise.all([
+          db.from('user_favorites').select('*', { count: 'exact', head: true }).eq('user_id', session.user.id),
+          db.from('listening_history').select('*', { count: 'exact', head: true }).eq('user_id', session.user.id),
+          db.from('playlists').select('*', { count: 'exact', head: true }).eq('user_id', session.user.id),
+          db.from('creations').select('*', { count: 'exact', head: true }).eq('user_id', session.user.id)
+        ]);
+      statFav.textContent = favCount ?? 0;
+      statHist.textContent = histCount ?? 0;
+      statPl.textContent = plCount ?? 0;
+      statCr.textContent = crCount ?? 0;
+
+      // Favorites
+      const { data: favs } = await db
+        .from('user_favorites')
+        .select('track_id, tracks_cache(*)')
+        .eq('user_id', session.user.id)
+        .order('created_at', { ascending: false });
+      favList.innerHTML = (favs || []).map(r => trackCard(r.tracks_cache)).join('') ||
+        '<div class="empty-state"><b>No favorites yet</b>Heart a track to see it here.</div>';
+
+      // History
+      const { data: hist } = await db
+        .from('listening_history')
+        .select('played_at, tracks_cache(*)')
+        .eq('user_id', session.user.id)
+        .order('played_at', { ascending: false })
+        .limit(50);
+      histList.innerHTML = (hist || []).map(r => trackCard(r.tracks_cache, r.played_at)).join('') ||
+        '<div class="empty-state"><b>No history yet</b>Play a track to start.</div>';
+
+      // Playlists
+      const { data: pls } = await db.from('playlists').select('*').eq('user_id', session.user.id).order('created_at', { ascending: false });
+      playlistList.innerHTML = (pls || []).map(p => `<div class="glass" style="padding:16px;margin-bottom:10px">
+        <b>${p.name}</b> <span class="muted">${p.is_public ? 'public' : 'private'}</span></div>`).join('') ||
+        '<div class="empty-state"><b>No playlists</b>Create one from any track menu.</div>';
+
+      // Settings
+      setDisplayName.value = profile.display_name || '';
+      setTheme.value = profile.theme || 'dark';
+      settingsForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const updates = { display_name: setDisplayName.value, theme: setTheme.value };
+        await db.from('profiles').update(updates).eq('id', session.user.id);
+        if (setPassword.value) {
+          await db.auth.updateUser({ password: setPassword.value });
+        }
+        document.documentElement.dataset.theme = setTheme.value;
+        await logActivity('settings_update', updates);
+        alert('Saved');
+      };
+
+      function trackCard(t, playedAt) {
+        if (!t) return '';
+        return `<article class="music-card" data-track='${JSON.stringify(t)}'>
+          <div class="img-wrap"><img src="${t.cover_url || ''}" loading="lazy"/></div>
+          <div class="music-card__body">
+            <div class="music-card__title">${t.title}</div>
+            <span class="music-card__artist">${t.artist_name || ''}</span>
+            ${playedAt ? `<span class="muted" style="font-size:.72rem">${new Date(playedAt).toLocaleString()}</span>` : ''}
+          </div>
+        </article>`;
+      }
+    })();
+  </script>
+</body>
+</html>
