@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Admin — MELOX</title>
+  <link rel="stylesheet" href="assets/css/theme.css" />
+</head>
+<body data-page="admin">
+  <nav class="nav">
+    <div class="container nav__inner">
+      <a class="brand" href="home.html">MELOX <span class="pill">ADMIN</span></a>
+      <div id="authArea" class="nav__actions"></div>
+    </div>
+  </nav>
+
+  <main class="container section">
+    <h1>Admin <span class="grad">Dashboard</span></h1>
+
+    <nav class="dash-nav" id="adminTabs">
+      <button data-tab="overview" class="is-active">Overview</button>
+      <button data-tab="users">Users</button>
+      <button data-tab="activity">Activity</button>
+      <button data-tab="categories">Categories</button>
+      <button data-tab="content">Content</button>
+      <button data-tab="analytics">Analytics</button>
+    </nav>
+
+    <!-- OVERVIEW -->
+    <section class="dash-panel is-active" id="tab-overview">
+      <div class="dash-stats">
+        <div class="dstat"><b id="aTotalUsers">—</b><span>Total users</span></div>
+        <div class="dstat"><b id="aActive7d">—</b><span>Active (7d)</span></div>
+        <div class="dstat"><b id="aBanned">—</b><span>Banned</span></div>
+        <div class="dstat"><b id="aPlays">—</b><span>Total plays</span></div>
+        <div class="dstat"><b id="aTracks">—</b><span>Catalog size</span></div>
+        <div class="dstat"><b id="aCreations">—</b><span>Uploads</span></div>
+      </div>
+    </section>
+
+    <!-- USERS -->
+    <section class="dash-panel" id="tab-users">
+      <div class="dpanel glass">
+        <div class="dpanel__head">
+          <h3>All Users</h3>
+          <input id="userSearch" placeholder="Search username/email…" />
+        </div>
+        <div style="overflow-x:auto">
+          <table class="dtable">
+            <thead><tr>
+              <th>User</th><th>Email</th><th>Role</th><th>Status</th>
+              <th>Last seen</th><th>Joined</th><th>Actions</th>
+            </tr></thead>
+            <tbody id="usersTable"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACTIVITY -->
+    <section class="dash-panel" id="tab-activity">
+      <div class="dpanel glass">
+        <div class="dpanel__head">
+          <h3>Recent Activity</h3>
+          <select id="activityFilter">
+            <option value="">All actions</option>
+            <option value="login">Login</option>
+            <option value="signup">Signup</option>
+            <option value="play_track">Play track</option>
+            <option value="favorite_add">Favorite add</option>
+            <option value="creation_upload">Upload</option>
+          </select>
+        </div>
+        <ul id="activityFeed" class="activity"></ul>
+      </div>
+    </section>
+
+    <!-- CATEGORIES -->
+    <section class="dash-panel" id="tab-categories">
+      <div class="dpanel glass">
+        <div class="dpanel__head">
+          <h3>Categories</h3>
+          <button class="btn btn--primary btn--sm" id="newCatBtn">＋ Add</button>
+        </div>
+        <div id="catList" class="cat-list"></div>
+        <form id="catForm" class="form-grid" style="margin-top:18px;display:none">
+          <input type="hidden" id="catId" />
+          <div class="field"><label>Name</label><input id="catName" required /></div>
+          <div class="field"><label>Colour</label><input id="catColor" type="color" value="#38D3FF" /></div>
+          <div class="field"><button class="btn btn--primary" type="submit">Save</button></div>
+        </form>
+      </div>
+    </section>
+
+    <!-- CONTENT (tracks cache + creations moderation) -->
+    <section class="dash-panel" id="tab-content">
+      <div class="dpanel glass">
+        <div class="dpanel__head"><h3>Uploaded Creations (moderation)</h3></div>
+        <div id="adminCreations" class="creation-list"></div>
+      </div>
+      <div class="dpanel glass" style="margin-top:16px">
+        <div class="dpanel__head">
+          <h3>Tracks Cache</h3>
+          <span id="cacheCount"></span>
+        </div>
+        <div style="max-height:400px;overflow:auto">
+          <table class="dtable">
+            <thead><tr><th>Cover</th><th>Title</th><th>Artist</th><th>Cached</th><th>Actions</th></tr></thead>
+            <tbody id="cacheTable"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ANALYTICS -->
+    <section class="dash-panel" id="tab-analytics">
+      <div class="dpanel glass">
+        <div class="dpanel__head"><h3>Top Played Tracks</h3></div>
+        <ul id="topTracks" class="top-tracks"></ul>
+      </div>
+    </section>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="assets/js/supabase-config.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script>
+    (async function () {
+      const ctx = await requireAdmin();
+      if (!ctx) return;
+
+      // Tabs
+      document.querySelectorAll('#adminTabs button').forEach(btn => {
+        btn.onclick = () => {
+          document.querySelectorAll('#adminTabs button').forEach(b => b.classList.remove('is-active'));
+          document.querySelectorAll('.dash-panel').forEach(p => p.classList.remove('is-active'));
+          btn.classList.add('is-active');
+          document.getElementById('tab-' + btn.dataset.tab).classList.add('is-active');
+          if (btn.dataset.tab === 'users') loadUsers();
+          if (btn.dataset.tab === 'activity') loadActivity();
+          if (btn.dataset.tab === 'categories') loadCategories();
+          if (btn.dataset.tab === 'content') loadContent();
+          if (btn.dataset.tab === 'analytics') loadAnalytics();
+        };
+      });
+
+      // ---------- OVERVIEW ----------
+      async function loadOverview() {
+        const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString();
+        const [{ count: total }, { count: active }, { count: banned }, { count: plays },
+               { count: tracks }, { count: creations }] = await Promise.all([
+          db.from('profiles').select('*', { count: 'exact', head: true }),
+          db.from('profiles').select('*', { count: 'exact', head: true }).gte('last_seen_at', weekAgo),
+          db.from('profiles').select('*', { count: 'exact', head: true }).eq('is_banned', true),
+          db.from('listening_history').select('*', { count: 'exact', head: true }),
+          db.from('tracks_cache').select('*', { count: 'exact', head: true }),
+          db.from('creations').select('*', { count: 'exact', head: true })
+        ]);
+        aTotalUsers.textContent = total ?? 0;
+        aActive7d.textContent = active ?? 0;
+        aBanned.textContent = banned ?? 0;
+        aPlays.textContent = plays ?? 0;
+        aTracks.textContent = tracks ?? 0;
+        aCreations.textContent = creations ?? 0;
+      }
+      loadOverview();
+
+      // ---------- USERS ----------
+      async function loadUsers(filter = '') {
+        const { data, error } = await db
+          .from('profiles')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (error) { console.error(error); return; }
+        const rows = data.filter(u =>
+          !filter || (u.username + ' ' + (u.display_name || '')).toLowerCase().includes(filter.toLowerCase())
+        );
+        usersTable.innerHTML = rows.map(u => `
+          <tr data-id="${u.id}">
+            <td><b>${u.username}</b><br><span class="muted">${u.display_name || ''}</span></td>
+            <td class="muted">${u.username}@user</td>
+            <td><span class="badge">${u.role}</span></td>
+            <td>${u.is_banned ? '<span style="color:var(--red)">Banned</span>' : '<span style="color:var(--green)">Active</span>'}</td>
+            <td class="muted">${u.last_seen_at ? new Date(u.last_seen_at).toLocaleString() : '—'}</td>
+            <td class="muted">${new Date(u.created_at).toLocaleDateString()}</td>
+            <td class="row-actions">
+              <button class="icon-btn" data-act="promote" title="Make admin">★</button>
+              <button class="icon-btn" data-act="demote" title="Make user">↓</button>
+              <button class="icon-btn icon-btn--danger" data-act="${u.is_banned ? 'unban' : 'ban'}">${u.is_banned ? '✓' : '⛔'}</button>
+              <button class="icon-btn icon-btn--danger" data-act="delete" title="Delete user">🗑</button>
+            </td>
+          </tr>`).join('') || '<tr><td colspan="7" class="table-empty">No users</td></tr>';
+
+        usersTable.querySelectorAll('button[data-act]').forEach(btn => {
+          btn.onclick = () => handleUserAction(btn.closest('tr').dataset.id, btn.dataset.act);
+        });
+      }
+
+      async function handleUserAction(userId, action) {
+        if (action === 'promote') {
+          await db.from('profiles').update({ role: 'admin' }).eq('id', userId);
+        } else if (action === 'demote') {
+          if (userId === ctx.session.user.id) return alert('You cannot demote yourself.');
+          await db.from('profiles').update({ role: 'user' }).eq('id', userId);
+        } else if (action === 'ban') {
+          if (userId === ctx.session.user.id) return alert('You cannot ban yourself.');
+          await db.from('profiles').update({ is_banned: true }).eq('id', userId);
+        } else if (action === 'unban') {
+          await db.from('profiles').update({ is_banned: false }).eq('id', userId);
+        } else if (action === 'delete') {
+          if (!confirm('Delete this user permanently? This cannot be undone.')) return;
+          // Deleting the auth user requires service_role → call edge function
+          const { error } = await db.functions.invoke('admin-delete-user', { body: { user_id: userId } });
+          if (error) return alert('Failed: ' + error.message);
+        }
+        await db.rpc('log_activity', { p_action: 'admin_user_action', p_details: { user_id: userId, action } });
+        loadUsers();
+      }
+
+      userSearch.oninput = (e) => loadUsers(e.target.value);
+
+      // ---------- ACTIVITY ----------
+      async function loadActivity() {
+        let q = db.from('activity_log').select('*, profiles:user_id(username)').order('created_at', { ascending: false }).limit(100);
+        if (activityFilter.value) q = q.eq('action', activityFilter.value);
+        const { data } = await q;
+        activityFeed.innerHTML = (data || []).map(a => `
+          <li>
+            <span class="activity__dot"></span>
+            <b>${a.profiles?.username || 'unknown'}</b> ${a.action}
+            <time>${new Date(a.created_at).toLocaleString()}</time>
+          </li>`).join('') || '<li class="table-empty">No activity</li>';
+      }
+      activityFilter.onchange = loadActivity;
+
+      // ---------- CATEGORIES ----------
+      async function loadCategories() {
+        const { data } = await db.from('categories').select('*').order('name');
+        catList.innerHTML = (data || []).map(c => `
+          <div class="cat-row" data-id="${c.id}">
+            <span class="cat-row__dot" style="background:${c.color}"></span>
+            <span class="cat-row__name">${c.name}</span>
+            <button class="icon-btn" data-edit="${c.id}">✎</button>
+            <button class="icon-btn icon-btn--danger" data-del="${c.id}">🗑</button>
+          </div>`).join('') || '<div class="table-empty">No categories</div>';
+
+        catList.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => {
+          const c = data.find(x => x.id === b.dataset.edit);
+          catId.value = c.id; catName.value = c.name; catColor.value = c.color;
+          catForm.style.display = 'grid';
+        });
+        catList.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+          if (!confirm('Delete category?')) return;
+          await db.from('categories').delete().eq('id', b.dataset.del);
+          loadCategories();
+        });
+      }
+      newCatBtn.onclick = () => { catId.value = ''; catName.value = ''; catColor.value = '#38D3FF'; catForm.style.display = 'grid'; };
+      catForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const row = { name: catName.value.trim(), color: catColor.value };
+        if (catId.value) {
+          await db.from('categories').update(row).eq('id', catId.value);
+        } else {
+          await db.from('categories').insert({ ...row, created_by: ctx.session.user.id });
+        }
+        catForm.style.display = 'none';
+        loadCategories();
+      };
+
+      // ---------- CONTENT ----------
+      async function loadContent() {
+        const [{ data: cre }, { data: cache, count }] = await Promise.all([
+          db.from('creations').select('*, profiles:user_id(username)').order('created_at', { ascending: false }).limit(50),
+          db.from('tracks_cache').select('*', { count: 'exact' }).order('cached_at', { ascending: false }).limit(100)
+        ]);
+        cacheCount.textContent = `${count ?? 0} total`;
+        adminCreations.innerHTML = (cre || []).map(c => `
+          <div class="creation-card" data-id="${c.id}">
+            <div class="creation-card__cover" style="background:url('${c.cover_url || ''}') center/cover"></div>
+            <div class="creation-card__body">
+              <b>${c.title}</b>
+              <span>${c.artist} · by ${c.profiles?.username || 'unknown'}</span>
+              <span>${c.is_approved ? '✅ approved' : '⏳ pending'}</span>
+              <div class="creation-card__actions">
+                <button class="btn btn--outline btn--sm" data-approve="${c.id}">${c.is_approved ? 'Unpublish' : 'Approve'}</button>
+                <button class="btn btn--danger btn--sm" data-del-cre="${c.id}">Delete</button>
+              </div>
+            </div>
+          </div>`).join('') || '<div class="table-empty">No uploads</div>';
+        adminCreations.querySelectorAll('[data-approve]').forEach(b => b.onclick = async () => {
+          const c = cre.find(x => x.id === b.dataset.approve);
+          await db.from('creations').update({ is_approved: !c.is_approved }).eq('id', c.id);
+          loadContent();
+        });
+        adminCreations.querySelectorAll('[data-del-cre]').forEach(b => b.onclick = async () => {
+          if (!confirm('Delete this upload?')) return;
+          await db.from('creations').delete().eq('id', b.dataset.delCre);
+          loadContent();
+        });
+        cacheTable.innerHTML = (cache || []).map(t => `
+          <tr>
+            <td><img src="${t.cover_url || ''}" width="40" height="40" style="border-radius:8px"/></td>
+            <td><b>${t.title}</b></td>
+            <td>${t.artist_name || ''}</td>
+            <td class="muted">${new Date(t.cached_at).toLocaleDateString()}</td>
+            <td><button class="icon-btn icon-btn--danger" data-del-track="${t.deezer_id}">🗑</button></td>
+          </tr>`).join('') || '<tr><td colspan="5" class="table-empty">Cache empty</td></tr>';
+        cacheTable.querySelectorAll('[data-del-track]').forEach(b => b.onclick = async () => {
+          if (!confirm('Remove from cache?')) return;
+          await db.from('tracks_cache').delete().eq('deezer_id', b.dataset.delTrack);
+          loadContent();
+        });
+      }
+
+      // ---------- ANALYTICS ----------
+      async function loadAnalytics() {
+        const { data } = await db.from('listening_history')
+          .select('track_id, tracks_cache(title, artist_name, cover_url)')
+          .limit(1000);
+        const counts = {};
+        (data || []).forEach(r => {
+          counts[r.track_id] = counts[r.track_id] || { count: 0, track: r.tracks_cache };
+          counts[r.track_id].count++;
+        });
+        const ranked = Object.entries(counts)
+          .sort((a, b) => b[1].count - a[1].count)
+          .slice(0, 20);
+        topTracks.innerHTML = ranked.map(([id, r], i) => `
+          <li>
+            <span class="rank">${i + 1}</span>
+            <img class="thumb" src="${r.track?.cover_url || ''}" />
+            <div class="meta"><b>${r.track?.title || id}</b><span>${r.track?.artist_name || ''}</span></div>
+            <span class="plays">${r.count}</span>
+          </li>`).join('') || '<li class="table-empty">No plays yet</li>';
+      }
+    })();
+  </script>
+</body>
+</html>
