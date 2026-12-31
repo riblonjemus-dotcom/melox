@@ -1362,6 +1362,41 @@ section[id]{scroll-margin-top:88px;}
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
 <script>
+ <div class="nav__actions">
+  <div id="authArea" style="display:flex;align-items:center;gap:8px">
+    <a class="btn btn--outline btn--sm" href="login.html">Log in</a>
+    <a class="btn btn--primary btn--sm" href="register.html">Sign up</a>
+  </div>
+  <a class="btn btn--primary" href="#music">▶ Listen Now</a>
+</div>
+
+<script type="module">
+  import { listenToAuthChanges, getProfile, logoutUser } from './assets/js/auth.js';
+
+  listenToAuthChanges(async (_event, session) => {
+    const el = document.getElementById('authArea');
+    if (!el) return;
+
+    if (!session) {
+      el.innerHTML = `
+        <a class="btn btn--outline btn--sm" href="login.html">Log in</a>
+        <a class="btn btn--primary btn--sm" href="register.html">Sign up</a>
+      `;
+      return;
+    }
+
+    const profile = await getProfile();
+    if (!profile || profile.is_banned) { await logoutUser(); return; }
+
+    el.innerHTML = `
+      <a class="btn btn--outline btn--sm" href="user.html">
+        ${profile.display_name || profile.username}
+      </a>
+      <button class="btn btn--primary btn--sm" id="navLogout">Log out</button>
+    `;
+    document.getElementById('navLogout').onclick = () => logoutUser();
+  });
+</script>
 (function(){
 'use strict';
 
