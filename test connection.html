@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8" /><title>Supabase test</title></head>
+<body>
+  <pre id="out" style="font-family:monospace;padding:20px">Connecting…</pre>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
+    const db = supabase.createClient(
+      'https://YOUR-PROJECT-REF.supabase.co',              // ← Project URL
+      'sb_publishable_RpXHsM7BVAAfBlDBwFx4fw_4wlNlUnN'     // ← publishable key
+    );
+    (async () => {
+      const out = document.getElementById('out');
+      try {
+        const { data, error } = await db.auth.getSession();
+        if (error) throw error;
+        out.textContent =
+          '✅ Connected to Supabase.\n' +
+          'Session: ' + (data.session ? 'logged in' : 'no session (expected)') + '\n' +
+          'Project URL: ' + db.supabaseUrl;
+      } catch (err) {
+        out.textContent = '❌ Failed: ' + err.message;
+      }
+    })();
+  </script>
+</body>
+</html>
